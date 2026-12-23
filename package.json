@@ -1,0 +1,1 @@
+{"name":"fitcheck","version":"0.1.0","description":"FitCheck — AI try-on + fit confidence (HackTheFashion Global'26)","main":"server.js","scripts":{"start":"node server.js","test":"node test/test.js"},"license":"MIT"}

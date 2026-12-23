@@ -1,0 +1,69 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FitCheck — See it on you. Know your size.</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#faf7f2;color:#1c1c28}header{background:#1c1c28;color:#fff;padding:28px 5vw}
+header h1{margin:0;font-size:40px}header p{opacity:.85}main{padding:20px 5vw;display:grid;gap:24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px}.card{background:#fff;border-radius:14px;padding:12px;box-shadow:0 2px 10px #0001;cursor:pointer;border:3px solid transparent}
+.card.sel{border-color:#e8590c}.card img{width:100%;border-radius:10px}.price{font-weight:700}
+.panel{background:#fff;border-radius:16px;padding:18px;box-shadow:0 2px 10px #0001}label{display:block;margin:10px 0 4px;font-weight:600}
+input,select{padding:9px;border:1px solid #ccc;border-radius:8px;width:180px}button{background:#e8590c;color:#fff;border:0;padding:12px 22px;border-radius:10px;font-size:16px;cursor:pointer}
+button:disabled{background:#bbb}.cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:760px){.cols{grid-template-columns:1fr}}
+.compare{position:relative;max-width:420px}.compare img{width:100%;border-radius:12px;display:block}
+.compare .after{position:absolute;inset:0;overflow:hidden}.compare .after img{width:420px;max-width:none}
+.badge{background:#fff3bf;padding:3px 9px;border-radius:99px;font-size:13px;font-weight:700}.score{font-size:34px;font-weight:800;color:#2b8a3e}
+table{border-collapse:collapse}td,th{padding:5px 12px;border-bottom:1px solid #eee;text-align:left}.mock{background:#ffe3e3;padding:10px;border-radius:10px;font-weight:600}
+</style></head><body>
+<header><h1>👗 FitCheck</h1><p>See it on you. Know your size. AI try-on + fit confidence, so online fashion stops being guesswork.</p>
+<span class="badge" id="mode">checking mode…</span></header>
+<main>
+<section class="panel"><h2>1 · Pick a garment</h2><div class="grid" id="catalog"></div></section>
+<div class="cols">
+<section class="panel"><h2>2 · Your photo &amp; measurements</h2>
+<label>Full-length photo (JPEG/PNG, adult, facing camera)</label><input type="file" id="photo" accept="image/jpeg,image/png">
+<label>Chest (cm)</label><input type="number" id="chest" value="96">
+<label>Waist (cm)</label><input type="number" id="waist" value="80">
+<label>Fit preference</label><select id="pref"><option>regular</option><option>slim</option><option>relaxed</option></select>
+<label style="font-weight:400"><input type="checkbox" id="consent" style="width:auto"> I confirm this photo is of an adult who consented to AI try-on processing. No minors.</label>
+<p><button id="go">Try it on ✨</button></p><p id="msg"></p></section>
+<section class="panel"><h2>3 · Fit confidence</h2><div id="fit">Pick a garment to see your size recommendation.</div></section>
+</div>
+<section class="panel"><h2>Before / after</h2><div class="compare" id="compare"><p>Your try-on result will appear here with a comparison slider.</p></div>
+<input type="range" id="slider" min="0" max="100" value="50" style="width:420px;max-width:100%"></section>
+<section class="panel"><h2>Outfit planner &amp; wardrobe</h2><p>Save looks you tried, combine pieces for an occasion.</p>
+<select id="occasion"><option>Weekend</option><option>Office</option><option>Day out</option><option>Evening</option></select>
+<button id="plan">Plan outfit</button><div id="planOut"></div></section>
+<section class="panel"><h2>Try-on history</h2><ul id="history"><li>No try-ons yet.</li></ul></section>
+</main>
+<script>
+let garments=[],sel=null,photoData=null;
+const $=id=>document.getElementById(id);
+fetch('/api/health').then(r=>r.json()).then(h=>$('mode').textContent=h.mode==='live'?'● LIVE Clothsy API':'● MOCK MODE — local dev, no API key yet');
+fetch('/api/garments').then(r=>r.json()).then(d=>{garments=d.garments;
+ $('catalog').innerHTML=garments.map(g=>`<div class="card" data-id="${g.id}"><img src="/garments/${g.id}.png" alt="${g.title}"><b>${g.emoji} ${g.title}</b><br>${g.category} · ${g.occasion}<br><span class="price">$${g.price}</span></div>`).join('');
+ document.querySelectorAll('.card').forEach(c=>c.onclick=()=>{sel=garments.find(g=>g.id===c.dataset.id);
+  document.querySelectorAll('.card').forEach(x=>x.classList.toggle('sel',x===c));fit();});});
+async function fit(){if(!sel)return;const r=await fetch('/api/fit',{method:'POST',headers:{'Content-Type':'application/json'},
+ body:JSON.stringify({garmentId:sel.id,chest:+$('chest').value,waist:+$('waist').value,preference:$('pref').value})});
+ const d=await r.json(); if(d.error){$('fit').textContent=d.error;return;}
+ $('fit').innerHTML=`<div class="score">${d.confidence}%</div><b>Recommended size ${d.recommended.size}</b> — ${d.recommended.verdict}<p>${d.note}</p>
+ <table><tr><th>Size</th><th>Score</th><th>Chest ease</th><th>Waist ease</th></tr>${d.ranked.map(x=>`<tr><td>${x.size}</td><td>${x.score}%</td><td>${x.chestEase} cm</td><td>${x.waistEase} cm</td></tr>`).join('')}</table>`;}
+['chest','waist','pref'].forEach(id=>$(id).onchange=fit);
+$('photo').onchange=e=>{const f=e.target.files[0];const rd=new FileReader();rd.onload=()=>photoData=rd.result;rd.readAsDataURL(f);};
+$('go').onclick=async()=>{if(!sel)return $('msg').textContent='Pick a garment first.';
+ if(!photoData)return $('msg').textContent='Upload your photo first.';
+ if(!$('consent').checked)return $('msg').textContent='Consent checkbox required.';
+ $('msg').textContent='Generating try-on… (live mode polls Clothsy, usually <30s)';
+ const r=await fetch('/api/tryon',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({garmentId:sel.id,photo:photoData,consent:true})});const d=await r.json();
+ if(d.error)return $('msg').textContent='Error: '+d.error;
+ const after=d.resultUrl||`/garments/${sel.id}.png`;
+ $('compare').innerHTML=`<img src="${photoData}" alt="before"><div class="after" id="after" style="width:50%"><img src="${after}" alt="AI try-on result"></div>`;
+ $('msg').innerHTML=(d.mode==='mock'?`<span class="mock">${d.note}</span><br>`:'')+`✅ ${d.aiLabel}: ${sel.title}`;
+ loadHistory();};
+$('slider').oninput=e=>{const a=$('after');if(a)a.style.width=e.target.value+'%';};
+$('plan').onclick=()=>{const occ=$('occasion').value;const picks=garments.filter(g=>g.occasion===occ||g.tags.includes('casual')).slice(0,3);
+ $('planOut').innerHTML=`<p><b>${occ} outfit:</b> ${picks.map(g=>g.emoji+' '+g.title+' ($'+g.price+')').join(' + ')} — total $${picks.reduce((s,g)=>s+g.price,0)}. Try each piece on above before you buy.</p>`;};
+async function loadHistory(){const d=await fetch('/api/history').then(r=>r.json());
+ $('history').innerHTML=d.history.length?d.history.map(h=>`<li>${h.at.slice(0,19).replace('T',' ')} — ${h.garment} (${h.mode})</li>`).join(''):'<li>No try-ons yet.</li>';}
+loadHistory();
+</script></body></html>
