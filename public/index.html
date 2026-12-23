@@ -37,15 +37,35 @@ table{border-collapse:collapse}td,th{padding:5px 12px;border-bottom:1px solid #e
 <script>
 let garments=[],sel=null,photoData=null;
 const $=id=>document.getElementById(id);
-fetch('/api/health').then(r=>r.json()).then(h=>$('mode').textContent=h.mode==='live'?'● LIVE Clothsy API':'● MOCK MODE — local dev, no API key yet');
-fetch('/api/garments').then(r=>r.json()).then(d=>{garments=d.garments;
+
+// Static-host fallback (e.g. ship.page): no server, so run labeled mock locally.
+const chart=(c,w)=>({XS:{chest:c-8,waist:w-8},S:{chest:c-4,waist:w-4},M:{chest:c,waist:w},L:{chest:c+5,waist:w+5},XL:{chest:c+10,waist:w+10}});
+const LOCAL_GARMENTS=[
+ {id:'denim-jacket',title:'Cropped denim jacket',category:'Outerwear',price:59,emoji:'🧥',sizes:chart(102,84),tags:['casual','layering'],occasion:'Weekend'},
+ {id:'linen-dress',title:'Linen summer dress',category:'Dresses',price:74,emoji:'👗',sizes:chart(96,78),tags:['summer','breezy'],occasion:'Day out'},
+ {id:'oxford-shirt',title:'Oxford button-down shirt',category:'Shirts',price:45,emoji:'👔',sizes:chart(104,88),tags:['work','classic'],occasion:'Office'},
+ {id:'knit-sweater',title:'Chunky knit sweater',category:'Knitwear',price:68,emoji:'🧶',sizes:chart(108,92),tags:['cozy','winter'],occasion:'Evening'},
+ {id:'wide-trousers',title:'Wide-leg tailored trousers',category:'Bottoms',price:52,emoji:'👖',tags:['tailored'],occasion:'Office',sizes:chart(100,82)},
+ {id:'graphic-tee',title:'Graphic print tee',category:'T-shirts',price:29,emoji:'👕',sizes:chart(100,84),tags:['street','casual'],occasion:'Everyday'}];
+let STATIC=false;
+function localRecommend(body,chartSizes,pref){
+ const ranked=Object.entries(chartSizes).map(([size,v])=>{const dC=v.chest-body.chest,dW=v.waist-body.waist;
+  const es=d=>d<0?Math.max(0,100+d*14):d<=6?100-Math.abs(d-3)*4:Math.max(0,88-(d-6)*7);
+  const score=Math.round(es(dC)*0.6+es(dW)*0.4);
+  return {size,score,chestEase:dC,waistEase:dW,verdict:score>=88?'Great fit':score>=72?'Good fit':score>=55?'Check sizing':'Likely poor fit'};}).sort((a,b)=>b.score-a.score);
+ let best=ranked[0];
+ if(pref==='relaxed'){const r=ranked.find(x=>x.chestEase>=5&&x.score>=70);if(r)best=r;}
+ if(pref==='slim'){const r=ranked.find(x=>x.chestEase>=1&&x.chestEase<=4&&x.score>=70);if(r)best=r;}
+ return {recommended:best,ranked,confidence:best.score,note:best.chestEase<0?`Size ${best.size} may feel tight across the chest.`:best.chestEase>8?`Size ${best.size} will drape loose; consider sizing down.`:`Size ${best.size} gives ${best.chestEase} cm chest ease — comfortable for most shoppers.`};}
+fetch('/api/health').then(r=>r.json()).then(h=>{if(!h.ok)throw 0;$('mode').textContent=h.mode==='live'?'● LIVE Clothsy API':'● MOCK MODE — no Clothsy API key yet';}).catch(()=>{STATIC=true;$('mode').textContent='● MOCK MODE — static demo, no Clothsy API key yet';});
+fetch('/api/garments').then(r=>{if(!r.ok)throw 0;return r.json();}).catch(()=>({garments:LOCAL_GARMENTS})).then(d=>{garments=d.garments;
  $('catalog').innerHTML=garments.map(g=>`<div class="card" data-id="${g.id}"><img src="/garments/${g.id}.png" alt="${g.title}"><b>${g.emoji} ${g.title}</b><br>${g.category} · ${g.occasion}<br><span class="price">$${g.price}</span></div>`).join('');
  document.querySelectorAll('.card').forEach(c=>c.onclick=()=>{sel=garments.find(g=>g.id===c.dataset.id);
   document.querySelectorAll('.card').forEach(x=>x.classList.toggle('sel',x===c));fit();});});
-async function fit(){if(!sel)return;const r=await fetch('/api/fit',{method:'POST',headers:{'Content-Type':'application/json'},
+async function fit(){if(!sel)return;if(STATIC){renderFit(localRecommend({chest:+$('chest').value,waist:+$('waist').value},sel.sizes,$('pref').value));return;}const r=await fetch('/api/fit',{method:'POST',headers:{'Content-Type':'application/json'},
  body:JSON.stringify({garmentId:sel.id,chest:+$('chest').value,waist:+$('waist').value,preference:$('pref').value})});
- const d=await r.json(); if(d.error){$('fit').textContent=d.error;return;}
- $('fit').innerHTML=`<div class="score">${d.confidence}%</div><b>Recommended size ${d.recommended.size}</b> — ${d.recommended.verdict}<p>${d.note}</p>
+ const d=await r.json(); if(d.error){$('fit').textContent=d.error;return;} renderFit(d);}
+function renderFit(d){ $('fit').innerHTML=`<div class="score">${d.confidence}%</div><b>Recommended size ${d.recommended.size}</b> — ${d.recommended.verdict}<p>${d.note}</p>
  <table><tr><th>Size</th><th>Score</th><th>Chest ease</th><th>Waist ease</th></tr>${d.ranked.map(x=>`<tr><td>${x.size}</td><td>${x.score}%</td><td>${x.chestEase} cm</td><td>${x.waistEase} cm</td></tr>`).join('')}</table>`;}
 ['chest','waist','pref'].forEach(id=>$(id).onchange=fit);
 $('photo').onchange=e=>{const f=e.target.files[0];const rd=new FileReader();rd.onload=()=>photoData=rd.result;rd.readAsDataURL(f);};
@@ -53,17 +73,16 @@ $('go').onclick=async()=>{if(!sel)return $('msg').textContent='Pick a garment fi
  if(!photoData)return $('msg').textContent='Upload your photo first.';
  if(!$('consent').checked)return $('msg').textContent='Consent checkbox required.';
  $('msg').textContent='Generating try-on… (live mode polls Clothsy, usually <30s)';
- const r=await fetch('/api/tryon',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({garmentId:sel.id,photo:photoData,consent:true})});const d=await r.json();
+ let d; if(STATIC){d={mode:'mock',resultUrl:null,note:'MOCK MODE (static demo, no Clothsy API key yet): result preview is a labeled composite, not a Clothsy generation.',aiLabel:'AI-generated try-on preview'};}else{const r=await fetch('/api/tryon',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({garmentId:sel.id,photo:photoData,consent:true})});d=await r.json();}
  if(d.error)return $('msg').textContent='Error: '+d.error;
  const after=d.resultUrl||`/garments/${sel.id}.png`;
  $('compare').innerHTML=`<img src="${photoData}" alt="before"><div class="after" id="after" style="width:50%"><img src="${after}" alt="AI try-on result"></div>`;
  $('msg').innerHTML=(d.mode==='mock'?`<span class="mock">${d.note}</span><br>`:'')+`✅ ${d.aiLabel}: ${sel.title}`;
- loadHistory();};
+ if(STATIC){window._hist=window._hist||[];window._hist.unshift({at:new Date().toISOString(),garment:sel.title,mode:'mock'});} loadHistory();};
 $('slider').oninput=e=>{const a=$('after');if(a)a.style.width=e.target.value+'%';};
 $('plan').onclick=()=>{const occ=$('occasion').value;const picks=garments.filter(g=>g.occasion===occ||g.tags.includes('casual')).slice(0,3);
  $('planOut').innerHTML=`<p><b>${occ} outfit:</b> ${picks.map(g=>g.emoji+' '+g.title+' ($'+g.price+')').join(' + ')} — total $${picks.reduce((s,g)=>s+g.price,0)}. Try each piece on above before you buy.</p>`;};
-async function loadHistory(){const d=await fetch('/api/history').then(r=>r.json());
+async function loadHistory(){const d=STATIC?{history:window._hist||[]}:await fetch('/api/history').then(r=>r.json()).catch(()=>({history:[]}));
  $('history').innerHTML=d.history.length?d.history.map(h=>`<li>${h.at.slice(0,19).replace('T',' ')} — ${h.garment} (${h.mode})</li>`).join(''):'<li>No try-ons yet.</li>';}
 loadHistory();
 </script></body></html>
